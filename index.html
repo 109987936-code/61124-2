@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Maze AI - Cyberpunk Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- 引入 Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto:wght@300;500&display=swap" rel="stylesheet">
+    <style>
+        /* --- Cyberpunk 風格定義 --- */
+        :root {
+            --bg-dark: #0f172a;
+            --neon-blue: #00f3ff;
+            --neon-pink: #ff00ff;
+            --neon-green: #00ff41;
+            --wall-color: #1e293b;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: #e2e8f0;
+            font-family: 'Roboto', sans-serif;
+            overflow: hidden; /* 防止整體滾動 */
+            touch-action: none;
+        }
+
+        /* 標題字體 */
+        .cyber-font {
+            font-family: 'Orbitron', sans-serif;
+            letter-spacing: 2px;
+            text-shadow: 0 0 10px rgba(0, 243, 255, 0.5);
+        }
+
+        /* 霓虹邊框容器 */
+        .neon-box {
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid var(--neon-blue);
+            box-shadow: 0 0 15px rgba(0, 243, 255, 0.2), inset 0 0 20px rgba(0, 243, 255, 0.05);
+            backdrop-filter: blur(5px);
+        }
+
+        /* 迷宮格子 */
+        .grid-cell {
+            width: 30px;
+            height: 30px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.2rem;
+            position: relative;
+        }
+
+        /* 牆壁：3D 方塊感 */
+        .wall { 
+            background-color: var(--wall-color);
+            border-top: 1px solid rgba(255,255,255,0.1);
+            border-left: 1px solid rgba(255,255,255,0.1);
+            border-bottom: 1px solid rgba(0,0,0,0.5);
+            border-right: 1px solid rgba(0,0,0,0.5);
+        }
+
+        /* 地板 */
+        .path { 
+            background-color: #0f172a; 
+        }
+
+        /* 足跡 (麵包屑) */
+        .breadcrumb::after {
+            content: '';
+            width: 6px;
+            height: 6px;
+            background-color: rgba(255, 255, 255, 0.15);
+            border-radius: 50%;
+            position: absolute;
+        }
+
+        /* 戰爭迷霧 */
+        .fog {
+            background-color: #000 !important;
+            border: none !important;
+            color: transparent !important;
+        }
+        .fog * { display: none !important; } /* 隱藏迷霧中的 Emoji */
+
+        /* 玩家光暈 */
+        .player-glow {
+            filter: drop-shadow(0 0 5px var(--neon-green));
+            animation: pulse 1.5s infinite;
+            z-index: 10;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); filter: drop-shadow(0 0 2px var(--neon-green)); }
+            50% { transform: scale(1.1); filter: drop-shadow(0 0 8px var(--neon-green)); }
+            100% { transform: scale(1); filter: drop-shadow(0 0 2px var(--neon-green)); }
+        }
+
+        /* 虛擬按鈕 */
+        .d-pad-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: var(--neon-blue);
+            backdrop-filter: blur(4px);
+            transition: all 0.1s;
+        }
+        .d-pad-btn:active {
+            background: var(--neon-blue);
+            color: #000;
+            box-shadow: 0 0 15px var(--neon-blue);
+        }
+
+        /* 滾動條美化 */
+        .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: var(--neon-blue); border-radius: 3px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #000; }
+
+        /* 開關樣式 */
+        .toggle-checkbox:checked {
+            right: 0;
+            border-color: var(--neon-green);
+        }
+        .toggle-checkbox:checked + .toggle-label {
+            background-color: var(--neon-green);
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen w-full">
+
+    <!-- 頂部資訊欄 -->
+    <header class="flex-none p-4 flex justify-between items-center bg-black/50 border-b border-gray-800 z-20">
+        <div>
+            <h1 class="text-xl md:text-2xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-600 cyber-font">
+                NEON MAZE <span class="text-xs align-top text-gray-500">AI</span>
+            </h1>
+            <div class="flex items-center gap-3 text-xs font-mono text-gray-400 mt-1">
+                <span id="level-display">LV.1</span>
+                <span class="text-gray-600">|</span>
+                <span id="timer-display" class="text-cyan-300">00:00</span>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-2">
+            <!-- 迷霧開關 -->
+            <label class="flex items-center cursor-pointer relative" title="迷霧模式已鎖定 (預設開啟)">
+                <input type="checkbox" id="fog-toggle" class="sr-only" checked disabled>
+                <div class="w-10 h-5 bg-gray-700 rounded-full shadow-inner cursor-not-allowed opacity-50"></div>
+                <div class="dot absolute w-5 h-5 bg-cyan-400 rounded-full shadow -left-1 -top-0 transition duration-300 transform translate-x-5"></div>
+                <span class="ml-2 text-xs text-gray-400 font-bold opacity-50">迷霧</span>
+            </label>
+            <button onclick="toggleSettings()" class="p-2 text-gray-400 hover:text-white transition">⚙️</button>
+        </div>
+    </header>
+
+    <!-- 設定面板 (Modal) -->
+    <div id="settings-panel" class="hidden fixed inset-0 bg-black/80 z-50 flex items-center justify-center backdrop-blur-sm">
+        <div class="neon-box p-6 rounded-lg w-11/12 max-w-md relative">
+            <button onclick="toggleSettings()" class="absolute top-2 right-4 text-2xl text-gray-500 hover:text-white">&times;</button>
+            <h2 class="text-xl font-bold mb-4 text-cyan-400 cyber-font">系統設定 (SYSTEM SETTINGS)</h2>
+            
+            <div class="mb-4">
+                <label class="block text-sm text-gray-400 mb-1">Gemini API 金鑰</label>
+                <input type="password" id="api-key-input" class="w-full bg-gray-900 border border-gray-700 rounded p-2 text-white focus:border-cyan-400 outline-none transition" placeholder="在此貼上您的 API Key...">
+            </div>
+            
+            <div class="mb-6">
+                <label class="block text-sm text-gray-400 mb-2">選擇角色 (Avatar)</label>
+                <div id="char-select" class="flex gap-2 overflow-x-auto pb-2 custom-scroll">
+                    <!-- JS 生成 -->
+                </div>
+            </div>
+
+            <div class="flex gap-2">
+                <button onclick="saveSettings()" class="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-2 rounded transition shadow-[0_0_10px_rgba(6,182,212,0.5)]">儲存設定</button>
+                <button onclick="resetGame()" class="flex-1 border border-red-500 text-red-500 hover:bg-red-500/20 font-bold py-2 rounded transition">重新開始</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 遊戲主區域 -->
+    <main class="flex-1 relative overflow-hidden flex flex-col items-center justify-center bg-gray-900">
+        <!-- 迷宮容器 -->
+        <div id="game-scroll-area" class="w-full h-full overflow-auto custom-scroll flex items-center justify-center p-4">
+            <div id="game-board" class="grid gap-0 neon-box p-2 transition-all duration-300">
+                <!-- 網格 -->
+            </div>
+        </div>
+
+        <!-- 提示訊息框 (浮動在下方) -->
+        <div class="absolute bottom-24 left-4 right-4 md:left-auto md:right-auto md:w-96 md:bottom-8 z-30 pointer-events-none">
+            <div id="hint-box" class="neon-box p-3 rounded-lg text-center text-sm min-h-[50px] flex items-center justify-center text-cyan-100 bg-black/80 transition-opacity duration-500 opacity-0">
+                <!-- 提示文字 -->
+            </div>
+        </div>
+    </main>
+
+    <!-- 底部控制欄 -->
+    <footer class="flex-none h-20 md:h-24 bg-gray-900 border-t border-gray-800 flex justify-between items-center px-6 relative z-40">
+        
+        <!-- AI 按鈕 -->
+        <button id="ai-btn" class="flex items-center gap-2 px-4 py-2 bg-purple-600/20 border border-purple-500 text-purple-300 rounded hover:bg-purple-600/40 hover:shadow-[0_0_15px_rgba(168,85,247,0.4)] transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed">
+            <span class="text-xl">💡</span>
+            <span class="font-bold hidden md:inline">AI 提示</span>
+        </button>
+
+        <!-- 虛擬方向鍵 (D-Pad) -->
+        <div class="flex items-center gap-3">
+            <div class="d-pad-btn w-12 h-12 rounded-lg flex items-center justify-center text-xl cursor-pointer select-none" onclick="move(0, -1)">▲</div>
+            <div class="grid grid-rows-2 gap-2">
+                 <!-- Layout Spacer -->
+            </div>
+             <div class="flex gap-3">
+                <div class="d-pad-btn w-12 h-12 rounded-lg flex items-center justify-center text-xl cursor-pointer select-none" onclick="move(-1, 0)">◀</div>
+                <div class="d-pad-btn w-12 h-12 rounded-lg flex items-center justify-center text-xl cursor-pointer select-none" onclick="move(0, 1)">▼</div>
+                <div class="d-pad-btn w-12 h-12 rounded-lg flex items-center justify-center text-xl cursor-pointer select-none" onclick="move(1, 0)">▶</div>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // --- 變數與設定 ---
+        const CONFIG = {
+            wall: 1, path: 0, player: 2, goal: 3,
+            fogRadius: 3, // 視野半徑
+            storageKey: 'neon_maze_data'
+        };
+
+        const EMOJIS = ['😎', '🤖', '👾', '👽', '👻', '🐱', '🐲', '⚡'];
+        
+        let state = {
+            level: 1,
+            grid: [], // 2D array
+            w: 0, h: 0,
+            px: 0, py: 0,
+            gx: 0, gy: 0,
+            visited: new Set(), // 麵包屑
+            isOver: false,
+            timer: 0,
+            timerInterval: null,
+            fogEnabled: true, // 預設開啟迷霧
+            char: '🤖'
+        };
+
+        // --- DOM 元素 ---
+        const ui = {
+            board: document.getElementById('game-board'),
+            level: document.getElementById('level-display'),
+            timer: document.getElementById('timer-display'),
+            hintBox: document.getElementById('hint-box'),
+            aiBtn: document.getElementById('ai-btn'),
+            fogToggle: document.getElementById('fog-toggle'),
+            settings: document.getElementById('settings-panel'),
+            apiKey: document.getElementById('api-key-input'),
+            charSelect: document.getElementById('char-select')
+        };
+
+        // --- 初始化 ---
+        function init() {
+            // 載入設定
+            const saved = localStorage.getItem(CONFIG.storageKey);
+            if(saved) {
+                const data = JSON.parse(saved);
+                ui.apiKey.value = data.key || '';
+                state.char = data.char || '🤖';
+            }
+
+            // 生成角色選單
+            EMOJIS.forEach(emoji => {
+                const btn = document.createElement('button');
+                btn.className = `text-2xl p-2 rounded hover:bg-gray-700 transition ${emoji === state.char ? 'bg-gray-700 ring-1 ring-cyan-400' : ''}`;
+                btn.textContent = emoji;
+                btn.onclick = () => {
+                    state.char = emoji;
+                    init(); // 重新整理選單樣式
+                    saveSettings();
+                    render();
+                };
+                ui.charSelect.appendChild(btn);
+            });
+
+            // 綁定事件
+            document.addEventListener('keydown', handleKey);
+            
+            // 雖然按鈕已鎖定，但保留事件監聽器以免邏輯錯誤
+            ui.fogToggle.addEventListener('change', (e) => {
+                state.fogEnabled = e.target.checked;
+                // 更新開關 UI 動畫 (以防萬一被觸發)
+                updateFogUI();
+                render();
+            });
+
+            ui.aiBtn.onclick = callAI;
+
+            // --- 強制鎖定迷霧狀態 ---
+            enforceFogLock();
+
+            // 開始第一關
+            startLevel(1);
+        }
+
+        function enforceFogLock() {
+            state.fogEnabled = true;
+            ui.fogToggle.checked = true;
+            ui.fogToggle.disabled = true;
+            
+            // 視覺樣式
+            const label = ui.fogToggle.parentElement;
+            label.title = "迷霧模式已鎖定 (預設開啟)";
+            
+            // 讓開關容器看起來是鎖定的
+            const bgDiv = label.querySelector('div:first-of-type'); // 背景條
+            if(bgDiv) {
+                bgDiv.classList.add('cursor-not-allowed', 'opacity-50');
+            }
+            const spanText = label.querySelector('span');
+            if(spanText) {
+                spanText.classList.add('opacity-50');
+            }
+
+            // 確保圓點位置正確
+            const dot = label.querySelector('.dot');
+            dot.style.transform = 'translateX(1.25rem)'; // 20px (w-5)
+            dot.classList.add('bg-cyan-400');
+            dot.classList.remove('bg-white');
+        }
+
+        function updateFogUI() {
+            const label = ui.fogToggle.parentElement;
+            const dot = label.querySelector('.dot');
+            if(state.fogEnabled) {
+                dot.style.transform = 'translateX(1.25rem)';
+                dot.classList.add('bg-cyan-400');
+                dot.classList.remove('bg-white');
+            } else {
+                dot.style.transform = 'translateX(0)';
+                dot.classList.add('bg-white');
+                dot.classList.remove('bg-cyan-400');
+            }
+        }
+
+        // --- 遊戲邏輯 ---
+        function startLevel(lv) {
+            state.level = lv;
+            state.isOver = false;
+            state.timer = 0;
+            state.visited.clear();
+            
+            // 難度遞增：地圖變大
+            const size = 9 + Math.floor((lv-1) * 2);
+            generateMaze(size, size);
+            
+            ui.level.textContent = `LV.${lv}`;
+            ui.hintBox.style.opacity = '0'; // 隱藏提示
+            ui.aiBtn.disabled = false;
+
+            clearInterval(state.timerInterval);
+            state.timerInterval = setInterval(() => {
+                state.timer++;
+                const m = Math.floor(state.timer/60).toString().padStart(2,'0');
+                const s = (state.timer%60).toString().padStart(2,'0');
+                ui.timer.textContent = `${m}:${s}`;
+            }, 1000);
+
+            render();
+        }
+
+        function generateMaze(w, h) {
+            // 確保奇數寬高
+            if(w % 2 === 0) w++;
+            if(h % 2 === 0) h++;
+            state.w = w; state.h = h;
+            
+            // 初始化全牆壁
+            state.grid = Array.from({length: h}, () => Array(w).fill(CONFIG.wall));
+            
+            // DFS 生成
+            const stack = [[1, 1]];
+            state.grid[1][1] = CONFIG.path;
+
+            while(stack.length) {
+                const [cx, cy] = stack[stack.length-1];
+                const dirs = [[0,2], [0,-2], [2,0], [-2,0]].sort(() => Math.random() - 0.5);
+                let moved = false;
+
+                for(const [dx, dy] of dirs) {
+                    const nx = cx + dx, ny = cy + dy;
+                    if(nx > 0 && nx < w-1 && ny > 0 && ny < h-1 && state.grid[ny][nx] === CONFIG.wall) {
+                        state.grid[cy + dy/2][cx + dx/2] = CONFIG.path;
+                        state.grid[ny][nx] = CONFIG.path;
+                        stack.push([nx, ny]);
+                        moved = true;
+                        break;
+                    }
+                }
+                if(!moved) stack.pop();
+            }
+
+            state.px = 1; state.py = 1;
+            state.gx = w-2; state.gy = h-2;
+            state.grid[state.py][state.px] = CONFIG.path; // 確保起點是路
+            state.grid[state.gy][state.gx] = CONFIG.goal;
+        }
+
+        function move(dx, dy) {
+            if(state.isOver) return;
+            const nx = state.px + dx;
+            const ny = state.py + dy;
+
+            // 碰撞檢測
+            if(nx >= 0 && nx < state.w && ny >= 0 && ny < state.h && state.grid[ny][nx] !== CONFIG.wall) {
+                // 記錄足跡
+                state.visited.add(`${state.px},${state.py}`);
+                state.px = nx;
+                state.py = ny;
+                render();
+
+                // 勝利檢測
+                if(nx === state.gx && ny === state.gy) win();
+            }
+        }
+
+        function handleKey(e) {
+            const map = {
+                'ArrowUp': [0, -1], 'w': [0, -1],
+                'ArrowDown': [0, 1], 's': [0, 1],
+                'ArrowLeft': [-1, 0], 'a': [-1, 0],
+                'ArrowRight': [1, 0], 'd': [1, 0]
+            };
+            if(map[e.key]) move(...map[e.key]);
+        }
+
+        // --- 渲染核心 ---
+        function render() {
+            ui.board.innerHTML = '';
+            ui.board.style.gridTemplateColumns = `repeat(${state.w}, minmax(0, 1fr))`;
+
+            for(let y=0; y<state.h; y++) {
+                for(let x=0; x<state.w; x++) {
+                    const cell = document.createElement('div');
+                    const val = state.grid[y][x];
+                    
+                    // 基礎樣式
+                    let cls = 'grid-cell ';
+                    if(val === CONFIG.wall) cls += 'wall';
+                    else cls += 'path';
+
+                    // 內容
+                    if(x === state.px && y === state.py) {
+                        cell.innerHTML = `<span class="player-glow text-2xl">${state.char}</span>`;
+                    } else if (x === state.gx && y === state.gy) {
+                        cell.innerHTML = '<span class="text-2xl animate-bounce">🏁</span>';
+                    } else if (state.visited.has(`${x},${y}`)) {
+                        cls += ' breadcrumb';
+                    }
+
+                    // 迷霧邏輯
+                    if(state.fogEnabled) {
+                        const dist = Math.sqrt(Math.pow(x - state.px, 2) + Math.pow(y - state.py, 2));
+                        if(dist > CONFIG.fogRadius) {
+                            cls += ' fog';
+                        }
+                    }
+
+                    cell.className = cls;
+                    ui.board.appendChild(cell);
+                }
+            }
+            
+            // 自動滾動到玩家位置
+            // 簡單處理：如果地圖很大，這裡可能需要更複雜的計算，但在這個 flex 佈局下，瀏覽器通常會處理得不錯
+        }
+
+        function win() {
+            state.isOver = true;
+            clearInterval(state.timerInterval);
+            confetti({
+                particleCount: 150,
+                spread: 70,
+                origin: { y: 0.6 },
+                colors: ['#00f3ff', '#ff00ff', '#ffffff']
+            });
+            
+            showHint(`🎉 關卡完成！耗時: ${ui.timer.textContent}`, true);
+            ui.aiBtn.disabled = true;
+            
+            setTimeout(() => {
+                startLevel(state.level + 1);
+            }, 3000);
+        }
+
+        // --- 系統功能 ---
+        function toggleSettings() {
+            ui.settings.classList.toggle('hidden');
+        }
+
+        function saveSettings() {
+            const data = {
+                key: ui.apiKey.value.trim(),
+                char: state.char
+            };
+            localStorage.setItem(CONFIG.storageKey, JSON.stringify(data));
+            toggleSettings();
+        }
+
+        function resetGame() {
+            saveSettings();
+            
+            // 重置遊戲時，依然保持鎖定狀態
+            enforceFogLock();
+
+            startLevel(1);
+        }
+
+        function showHint(msg, isSuccess = false) {
+            ui.hintBox.innerHTML = msg;
+            ui.hintBox.style.opacity = '1';
+            ui.hintBox.className = `neon-box p-3 rounded-lg text-center text-sm min-h-[50px] flex items-center justify-center transition-opacity duration-500 ${isSuccess ? 'text-green-400 border-green-500' : 'text-cyan-100'}`;
+        }
+
+        // --- AI 功能 ---
+        async function callAI() {
+            const key = ui.apiKey.value.trim();
+            if(!key) {
+                showHint("⚠️ 請先在設定中輸入 API Key！");
+                toggleSettings();
+                return;
+            }
+
+            ui.aiBtn.disabled = true;
+            showHint(`<span class="animate-pulse">📡 正與衛星 AI 建立連線...</span>`);
+
+            // 構建地圖字串 (包含迷霧資訊)
+            let mapStr = "";
+            const viewR = state.fogEnabled ? CONFIG.fogRadius + 2 : state.w; // 如果有迷霧，只給 AI 局部地圖資訊會更真實，但為了降低難度，我們還是給全圖，讓 AI 成為「導航衛星」
+            
+            // 簡化地圖給 AI
+            for(let y=0; y<state.h; y++){
+                for(let x=0; x<state.w; x++){
+                    if(x===state.px && y===state.py) mapStr += "P";
+                    else if(x===state.gx && y===state.gy) mapStr += "G";
+                    else if(state.grid[y][x] === CONFIG.wall) mapStr += "#";
+                    else mapStr += ".";
+                }
+                mapStr += "\n";
+            }
+
+            const prompt = `
+            You are a tactical navigation AI for a cyberpunk maze runner.
+            Map Legend: P=Player, G=Goal, #=Wall, .=Path.
+            Current Map:
+            ${mapStr}
+            
+            Instructions:
+            1. Analyze the shortest path from P to G.
+            2. Give the player the IMMEDIATE next step (Up, Down, Left, or Right).
+            3. Keep the tone robotic, cool, and concise (Cyberpunk style).
+            4. Reply in Traditional Chinese (繁體中文).
+            5. Example: "偵測到最佳路徑。建議指令：向右移動。"
+            `;
+
+            try {
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${key}`;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                });
+                const data = await res.json();
+                if(data.error) throw new Error(data.error.message);
+                
+                const reply = data.candidates[0].content.parts[0].text;
+                showHint(`🤖 ${reply}`);
+            } catch (e) {
+                showHint(`⚠️ 連線中斷: ${e.message}`);
+            } finally {
+                if(!state.isOver) ui.aiBtn.disabled = false;
+            }
+        }
+
+        // Run
+        init();
+    </script>
+</body>
+</html>
